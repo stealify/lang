@@ -1,28 +1,21 @@
-# lang designed to replace C and Rust in a incremental way.
-The Stealify Lang Reference Implementation and related components 
+# `stealify/lang`
 
-Stealify comes mainly in 3 Flavors .md flavor and a .stealify flavor and .js
+> **Stealify Lang** — designed to replace C and Rust incrementally via tagged-template C11 lowering, erasable TypeScript, `BlastTriplet` (`0.0.0-<inc>+<abi12>.<ast12>.<src12>`) versioning, and the 18-scheme unified import specifier protocol.
 
-## Markdown 
-you can use markdown files and indicate that code should be run with stealify via using code block annotations with the lang stealify, ts, js and inside that block use language annotated templateTags 
+*(Paired with [`stealify/stealify`](https://github.com/stealify/stealify) runtime and [`awesome-os/awesome-os`](https://github.com/awesome-os/awesome-os).)*
 
-```js
-c`... some c code here`
-js`some js code here`
-stealify`some stealify code here can contain any flavor`
-cpp`some c++`
-```
+## Live Implementation (`src/`)
 
-## stealify / ts js ....
-Stealify handels everything as Markdown at the start if it discovers shebangs or other code indicators it enters that parsing type
-if it discovers for example tripple slash directives or JS import require statments it will jump into the Script Parsing mode.
+| File | Role |
+| :--- | :--- |
+| [`src/c-template.mts`](./src/c-template.mts) | Generic C11 tagged templates (`C`, `cTemplate`, `cFn`, `cFromJs`, `cModule`) — pure-JS to C11 lowering. |
+| [`src/ts-strip.mts`](./src/ts-strip.mts) | Fast zero-dependency erasable TypeScript stripper (`host-node` → `host-lo` rewrite). |
+| [`src/blast-triplet.mts`](./src/blast-triplet.mts) | 3-gate `BlastTriplet` (`<abi12>.<ast12>.<src12>`) + SemVer 2.0.0 (`0.0.0-<inc>+<triplet>`). |
+| [`src/specifier-protocol.mts`](./src/specifier-protocol.mts) | 18-scheme unified import specifier protocol (`cas:`, `oci:`, `repository://`, `project://`, `system://`, plus 13 package managers → `awesome-os/awesome-oci`). |
+| [`src/holo-swarm-streams.mts`](./src/holo-swarm-streams.mts) | 7-tuple Web Streams `.tee()` + disjoint ownership `wedge (^)` proofs. |
+| [`src/stdlib.mts`](./src/stdlib.mts) | Fluent least-privilege `caps()` capability builder & core stdlib. |
+| [`STEALIFYLANG-SPEC.md`](./STEALIFYLANG-SPEC.md) | Formal StealifyLang specification. |
 
-if it discovers json it will turn that into stealify objects so that it is reference able json parsing is fast. 
+## 3 Flavors: `.md`, `.stealify`, and `.mts`/`.js`
 
-
-## Todo
-- [ ] - Improve Cross Language Boundary Graphs.
-- [ ] - Implement Syntax Highlighting for github.com when the Browser Supports that.
-- [ ] - Improve IDE Integration via typescript-language server wrapper and our external stealify browser interface.
-- [ ] - Create a more integrated Encapsulated VSCODE Build with a Hardcoded methods.
-  - [ ] https://vsstudio.github.dspeed.eu
+Stealify supports Markdown literate execution (via `b8g-si-ingest --ingest-doc`), tagged-template polyglot blocks (`c\`...\``, `js\`...\``, `stealify\`...\``), and direct erasable TypeScript execution with zero downlevel build loops.
