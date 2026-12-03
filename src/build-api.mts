@@ -194,7 +194,7 @@ export function defineBuild(spec: StealifyBuildSpec): StealifyBuildHandle {
       if (process.platform !== 'win32') args.push('-fPIC');
     }
 
-    args.push('-', '-o', outPath, ...(spec.libs ?? []));
+    args.push('-', '-x', 'none', '-o', outPath, ...(spec.libs ?? []));
 
     const res = spawnSync(cc, args, {
       input: source,
