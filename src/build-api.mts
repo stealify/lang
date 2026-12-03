@@ -13,8 +13,9 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, statSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { createHash } from 'node:crypto';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { computeBlastTriplet, toSemverTriplet } from './blast-triplet.mts';
 
@@ -71,6 +72,73 @@ export function resolveB8gAbiIncludeDir(): string {
     if (existsSync(join(c, 'b8g-lo-abi.h'))) return c;
   }
   throw new Error('Unable to locate stealify/stealify/abi/b8g-lo-abi.h');
+}
+
+export function resolveCasRoot(): string | null {
+  const candidates = [
+    process.env.AWESOME_OS_CAS,
+    join(resolveForgeRoot(), 'awesome-os.oci'),
+  ].filter((p): p is string => Boolean(p));
+  for (const c of candidates) {
+    if (existsSync(join(c, 'oci-layout'))) return c;
+  }
+  return null;
+}
+
+function currentTargetTag(): string {
+  if (process.platform === 'win32') return process.arch === 'arm64' ? 'win-arm64' : 'win64';
+  if (process.platform === 'darwin') return process.arch === 'arm64' ? 'macos-arm64' : 'macos-x64';
+  return process.arch === 'arm64' ? 'linux-arm64' : 'linux-x64';
+}
+
+export function registerTripletInCas(opts: {
+  name: string;
+  outPath: string;
+  ext: string;
+  triplet: string;
+  bytes: number;
+  lang: NativeLang;
+}): string | null {
+  if (process.env.B8G_SKIP_CAS_REGISTER === '1') return null;
+  const casRoot = resolveCasRoot();
+  if (!casRoot) return null;
+  const target = currentTargetTag();
+  const blobDir = join(casRoot, 'blobs', 'triplet', target);
+  const idxDir = join(casRoot, 'index');
+  mkdirSync(blobDir, { recursive: true });
+  mkdirSync(idxDir, { recursive: true });
+
+  const destName = `${opts.triplet}${opts.ext}`;
+  const destPath = join(blobDir, destName);
+  copyFileSync(opts.outPath, destPath);
+
+  const buf = readFileSync(opts.outPath);
+  const sha256 = createHash('sha256').update(buf).digest('hex');
+  const sha512 = createHash('sha512').update(buf).digest('hex');
+
+  const idxPath = join(idxDir, 'triplet-index.json');
+  let idx: Record<string, unknown> = {};
+  if (existsSync(idxPath)) {
+    try {
+      idx = JSON.parse(readFileSync(idxPath, 'utf8'));
+    } catch {
+      idx = {};
+    }
+  }
+  const key = `${target}:${opts.triplet}`;
+  idx[key] = {
+    label: `stealify/${opts.name}@${target}`,
+    target,
+    file: basename(opts.outPath),
+    triplet: opts.triplet,
+    sha256,
+    sha512,
+    bytes: opts.bytes,
+    casPath: `blobs/triplet/${target}/${destName}`,
+    source: `stealify/lang:${opts.lang}:${opts.name}`,
+  };
+  writeFileSync(idxPath, JSON.stringify(idx, null, 2) + '\n', 'utf8');
+  return destPath;
 }
 
 export interface StealifyBuildHandle {
@@ -140,6 +208,14 @@ export function defineBuild(spec: StealifyBuildSpec): StealifyBuildHandle {
     }
 
     const bytes = statSync(outPath).size;
+    registerTripletInCas({
+      name: spec.name,
+      outPath,
+      ext,
+      triplet: trip.version,
+      bytes,
+      lang: spec.lang,
+    });
     return {
       kind,
       outPath,
