@@ -172,6 +172,117 @@ export function defineBuild(spec: StealifyBuildSpec): StealifyBuildHandle {
   };
 }
 
+export type StealifyMethodArg = 'str' | 'num';
+
+export interface StealifyMethodDef {
+  readonly arg: StealifyMethodArg;
+  readonly body: string; // C++20/C11 body receiving `arg` (`const char *` or `uint64_t`)
+}
+
+export interface StealifyModuleSpec<M extends Record<string, StealifyMethodDef>> {
+  readonly name: string;
+  readonly ociRef?: string;
+  readonly lang?: NativeLang;
+  readonly arenaBytes: number;
+  readonly preamble?: string;
+  readonly onInit?: string; // body receiving (void *arena, uint64_t bytes)
+  readonly onClose?: string;
+  readonly methods: M;
+  /** Optional native `main()` body: omit for pure library (.dll/.so), include for executable script (.exe + .dll). */
+  readonly runMain?: string;
+  readonly outDir?: string;
+}
+
+export interface StealifyModuleHandle<M extends Record<string, StealifyMethodDef>> extends StealifyBuildHandle {
+  readonly isExecutable: boolean;
+  readonly ops: Readonly<Record<keyof M, { readonly op: number; readonly kind: StealifyMethodArg }>>;
+}
+
+/**
+ * Single-source StealifyLang module definition:
+ *   - Without `runMain` -> pure loadable 4-symbol `b8g-stealify-abi.h` library (`.dll` / `.so`)
+ *   - With `runMain`    -> executable native script/app (`.exe` + `.dll` / `.so`)
+ * Auto-assigns monotonic opcodes in both C++20 `switch (op)` and the JS `ops` binding table (zero drift).
+ */
+export function stealifyModule<M extends Record<string, StealifyMethodDef>>(
+  spec: StealifyModuleSpec<M>,
+): StealifyModuleHandle<M> {
+  const lang: NativeLang = spec.lang ?? 'cpp20';
+  const entries = Object.entries(spec.methods);
+  const ops = {} as Record<string, { readonly op: number; readonly kind: StealifyMethodArg }>;
+  entries.forEach(([methodName, def], idx) => {
+    ops[methodName] = { op: idx + 1, kind: def.arg };
+  });
+
+  const emitSource = (): string => {
+    const cases = entries
+      .map(([methodName, def], idx) => {
+        const op = idx + 1;
+        const bind =
+          def.arg === 'str'
+            ? 'const char *arg = reinterpret_cast<const char *>(raw_arg);'
+            : 'const uint64_t arg = raw_arg;';
+        return `    case ${op}: /* ${methodName} */ { ${bind} ${def.body} }`;
+      })
+      .join('\n');
+
+    const lines = [
+      '/* SPDX-License-Identifier: BSD-3-Clause */',
+      '#include "b8g-stealify-abi.h"',
+      '#include <cstdint>',
+      '#include <cstddef>',
+      '#include <cstring>',
+      '#include <cstdio>',
+      '#include <string_view>',
+      '',
+      spec.preamble ?? '',
+      '',
+      `static const b8g_lo_info_t kStealifyModInfo = { B8G_STEALIFY_ABI_MAGIC, B8G_STEALIFY_ABI_VER, 1u, ${spec.arenaBytes}u, "${spec.name}", "${spec.ociRef ?? `oci://stealify/${spec.name}`}" };`,
+      '',
+      'extern "C" {',
+      'B8G_STEALIFY_EXPORT const b8g_lo_info_t *b8g_mod_info(void) { return &kStealifyModInfo; }',
+      'B8G_STEALIFY_EXPORT int32_t b8g_mod_init(void *arena, uint64_t bytes) {',
+      `  if (!arena || bytes < ${spec.arenaBytes}u) return -1;`,
+      `  ${spec.onInit ?? 'return 0;'}`,
+      '}',
+      'B8G_STEALIFY_EXPORT int64_t b8g_mod_step(uint32_t op, uint64_t raw_arg) {',
+      '  switch (op) {',
+      cases,
+      '    default: return -99;',
+      '  }',
+      '}',
+      `B8G_STEALIFY_EXPORT void b8g_mod_close(void) { ${spec.onClose ?? ''} }`,
+      '} // extern "C"',
+    ];
+
+    if (spec.runMain !== undefined) {
+      lines.push(
+        '',
+        '#ifndef B8G_SHARED',
+        'int main() {',
+        spec.runMain,
+        '}',
+        '#endif',
+      );
+    }
+    lines.push('');
+    return lines.join('\n');
+  };
+
+  const base = defineBuild({
+    name: spec.name,
+    lang,
+    outDir: spec.outDir,
+    emitSource,
+  });
+
+  return {
+    ...base,
+    isExecutable: spec.runMain !== undefined,
+    ops: ops as Readonly<Record<keyof M, { readonly op: number; readonly kind: StealifyMethodArg }>>,
+  };
+}
+
 export function runMain(handle: StealifyBuildHandle, argv: readonly string[] = process.argv.slice(2)): void {
   const outArg = argv.find((a) => a.startsWith('--out='))?.slice('--out='.length);
 

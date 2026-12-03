@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { defineBuild } from './build-api.mts';
+import { defineBuild, stealifyModule } from './build-api.mts';
 
 describe('stealify/lang — defineBuild + runMain (Native C++20 b8g-lo-abi.h)', () => {
   it('compiles a 4-symbol C++20 b8g-lo-abi.h module to both loadable shared lib and native executable', () => {
@@ -65,6 +65,53 @@ describe('stealify/lang — defineBuild + runMain (Native C++20 b8g-lo-abi.h)', 
       const { artifact, stdout } = mod.runNativeSelftest();
       assert.equal(existsSync(artifact.outPath), true);
       assert.ok(stdout.includes('[b8g-probe-cpp20] PASS result=42'));
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('stealifyModule() without runMain builds a pure lib with auto-generated ops; with runMain builds an executable', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'stealify-mod-'));
+    try {
+      // 1. Pure library (no runMain)
+      const lib = stealifyModule({
+        name: 'b8g-pure-lib',
+        arenaBytes: 64,
+        outDir: tmp,
+        methods: {
+          doubleNum: { arg: 'num', body: 'return static_cast<int64_t>(arg * 2u);' },
+          strLen: { arg: 'str', body: 'return static_cast<int64_t>(std::string_view(arg).size());' },
+        },
+      });
+      assert.equal(lib.isExecutable, false);
+      assert.deepEqual(lib.ops, {
+        doubleNum: { op: 1, kind: 'num' },
+        strLen: { op: 2, kind: 'str' },
+      });
+      const shared = lib.buildShared();
+      assert.equal(existsSync(shared.outPath), true);
+
+      // 2. Executable script (with runMain)
+      const app = stealifyModule({
+        name: 'b8g-exec-app',
+        arenaBytes: 64,
+        outDir: tmp,
+        methods: {
+          addTen: { arg: 'num', body: 'return static_cast<int64_t>(arg + 10u);' },
+        },
+        runMain: `
+          alignas(64) uint8_t arena[64]{};
+          if (b8g_mod_init(arena, sizeof(arena)) != 0) return 1;
+          auto r = b8g_mod_step(1, 32);
+          b8g_mod_close();
+          if (r != 42) return 2;
+          std::printf("[b8g-exec-app] PASS r=%lld\\n", static_cast<long long>(r));
+          return 0;
+        `,
+      });
+      assert.equal(app.isExecutable, true);
+      const { stdout } = app.runNativeSelftest();
+      assert.ok(stdout.includes('[b8g-exec-app] PASS r=42'));
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
