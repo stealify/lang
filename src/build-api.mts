@@ -190,6 +190,9 @@ export interface StealifyModuleSpec<M extends Record<string, StealifyMethodDef>>
   readonly methods: M;
   /** Optional native `main()` body: omit for pure library (.dll/.so), include for executable script (.exe + .dll). */
   readonly runMain?: string;
+  readonly extraIncludeDirs?: readonly string[];
+  readonly extraFlags?: readonly string[];
+  readonly libs?: readonly string[];
   readonly outDir?: string;
 }
 
@@ -272,6 +275,9 @@ export function stealifyModule<M extends Record<string, StealifyMethodDef>>(
   const base = defineBuild({
     name: spec.name,
     lang,
+    extraIncludeDirs: spec.extraIncludeDirs,
+    extraFlags: spec.extraFlags,
+    libs: spec.libs,
     outDir: spec.outDir,
     emitSource,
   });

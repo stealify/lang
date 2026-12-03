@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -112,6 +112,28 @@ describe('stealify/lang — defineBuild + runMain (Native C++20 b8g-lo-abi.h)', 
       assert.equal(app.isExecutable, true);
       const { stdout } = app.runNativeSelftest();
       assert.ok(stdout.includes('[b8g-exec-app] PASS r=42'));
+
+      // 3. External my.h + my.cpp folder ingestion via extraIncludeDirs
+      writeFileSync(join(tmp, 'my.h'), '#pragma once\n#include <cstdint>\nint64_t my_check(const char *s);\n', 'utf8');
+      writeFileSync(
+        join(tmp, 'my.cpp'),
+        '#include "my.h"\n#include <string_view>\nint64_t my_check(const char *s) { return std::string_view(s) == "hello" ? 200 : 404; }\n',
+        'utf8',
+      );
+      const extMod = stealifyModule({
+        name: 'my-project',
+        arenaBytes: 64,
+        extraIncludeDirs: [tmp],
+        outDir: tmp,
+        preamble: '#include "my.cpp"',
+        methods: {
+          check: { arg: 'str', body: 'return my_check(arg);' },
+        },
+        runMain: 'return (my_check("hello") == 200 && my_check("nope") == 404) ? 0 : 1;',
+      });
+      const extShared = extMod.buildShared();
+      assert.equal(existsSync(extShared.outPath), true);
+      extMod.runNativeSelftest();
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
